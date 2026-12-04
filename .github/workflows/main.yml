@@ -109,8 +109,8 @@ jobs:
               per_page: 100
             });
             const existing = releases.find(candidate => candidate.tag_name === tag);
-            if (manual && !existing) {
-              throw new Error(`Draft release ${tag} does not exist; push a new version tag for a fresh build.`);
+            if (manual && !existing && target === 'publish-only') {
+              throw new Error(`Draft release ${tag} does not exist; publish-only requires an existing release.`);
             }
             let release;
             if (existing) {
