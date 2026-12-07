@@ -713,7 +713,7 @@ jobs:
             release_id: release.id,
             per_page: 100
           });
-          const required = [
+          const fullRequired = [
             'libv8_monolith-android-arm64.zip',
             'libv8_monolith-android-arm.zip',
             'libv8_monolith-android-x64.zip',
@@ -723,6 +723,16 @@ jobs:
             'include-win.zip',
             'libv8_monolith-apple.zip'
           ];
+          // Targeted manual retries only upload their own assets; only verify
+          // those. Tag builds and publish-only still require the full set.
+          const targetAssets = {
+            'android-x64': ['libv8_monolith-android-x64.zip'],
+            'windows-debug': ['libv8_monolith-win-x64-debug.zip'],
+            apple: ['libv8_monolith-apple.zip']
+          };
+          const manualDispatch = context.eventName === 'workflow_dispatch';
+          const dispatchTarget = manualDispatch ? (context.payload.inputs?.target || 'all') : 'all';
+          const required = (manualDispatch && Object.hasOwn(targetAssets, dispatchTarget)) ? targetAssets[dispatchTarget] : fullRequired;
           const missing = required.filter(name => !assets.some(asset =>
             asset.name === name && asset.size > 0 && asset.state === 'uploaded'));
           if (missing.length) {
