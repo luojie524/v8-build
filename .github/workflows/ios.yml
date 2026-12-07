@@ -1,0 +1,107 @@
+name: build v8 ios device
+
+on:
+  workflow_dispatch:
+
+env:
+  V8_VERSION: "15.7.112.23"
+  DEPOT_TOOLS_REPO: "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-ios:
+    name: ios device
+    runs-on: macos-26
+    env:
+      JOB_NAME: ios
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Prepare v8 environment
+        run: |
+          echo "::group::Prepare v8 build environment"
+          git clone "$DEPOT_TOOLS_REPO"
+          export PATH="$GITHUB_WORKSPACE/depot_tools:${PATH}"
+          git clone --depth 1 --branch "$V8_VERSION" https://chromium.googlesource.com/v8/v8.git v8
+          cd ${{ github.workspace }}/v8
+
+          echo "Checkout v8 version: $V8_VERSION"
+          git describe --tags --exact-match
+
+          cat > ${{ github.workspace }}/.gclient << 'EOF'
+          solutions = [
+            {
+              "name": "v8",
+              "url": "https://chromium.googlesource.com/v8/v8.git",
+              "managed": False,
+              "custom_deps": {
+                "v8/test/benchmarks/data": None,
+                "v8/test/mozilla/data": None,
+                "v8/test/test262/data": None,
+                "v8/test/wasm-js/data": None,
+              },
+            },
+          ]
+          target_os = ['ios']
+          EOF
+
+          echo "Running gclient sync with dependencies..."
+          gclient sync -D --force --reset --shallow --no-history --revision "v8@refs/tags/$V8_VERSION"
+          echo "::endgroup::"
+
+      - name: Build iOS arm64 (device)
+        env:
+          PLATFORM: arm64
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          export PATH="$GITHUB_WORKSPACE/depot_tools:${PATH}"
+          cd ${{ github.workspace }}/v8
+          echo "::group::Run pre-build script for ios arm64"
+          node ${{ github.workspace }}/builder.js
+          echo "::endgroup::"
+          echo "::group::Compile v8 static library for iOS arm64 (device)"
+          mkdir -p out.gn/ios.arm64.release/
+          cp ${{ github.workspace }}/args.ios.arm64.gn out.gn/ios.arm64.release/args.gn
+          gn gen --fail-on-unused-args out.gn/ios.arm64.release
+          ninja v8_monolith -C out.gn/ios.arm64.release/
+          gn args --list out.gn/ios.arm64.release > out.gn/ios.arm64.release/args.full.txt
+          echo "::endgroup::"
+
+      - name: Package static library
+        run: |
+          cd ${{ github.workspace }}/v8
+          echo "::group::Assemble static library package"
+          stage="libv8_monolith-ios-arm64"
+          out_dir="out.gn/ios.arm64.release"
+          mkdir -p "${stage}/include"
+          cp "${out_dir}/obj/libv8_monolith.a" "${stage}/libv8_monolith.a"
+          cp "${out_dir}/args.gn" "${out_dir}/args.full.txt" "${stage}/"
+          # Copy source headers first
+          cp -R include/. "${stage}/include/"
+          # Overlay generated headers tied to this build's gn args (v8config.h etc.)
+          if [ -d "${out_dir}/gen/include" ]; then
+            cp -R "${out_dir}/gen/include/." "${stage}/include/"
+          fi
+          echo "Package structure:"
+          ls -R "$stage"
+          echo "::endgroup::"
+
+          echo "::group::Compress artifacts"
+          zip -r ../libv8_monolith-${{ env.JOB_NAME }}-arm64.zip "$stage"
+          ls -lh ../libv8_monolith-${{ env.JOB_NAME }}-arm64.zip
+          echo "::endgroup::"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libv8_monolith-ios-arm64
+          path: ${{ github.workspace }}/libv8_monolith-ios-arm64.zip
