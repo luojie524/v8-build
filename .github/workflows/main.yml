@@ -733,14 +733,14 @@ jobs:
           const manualDispatch = context.eventName === 'workflow_dispatch';
           const dispatchTarget = manualDispatch ? (context.payload.inputs?.target || 'all') : 'all';
           const required = (manualDispatch && Object.hasOwn(targetAssets, dispatchTarget)) ? targetAssets[dispatchTarget] : fullRequired;
+          if (!release.draft) {
+            core.info(`Release ${tag} is already public; nothing to do.`);
+            return;
+          }
           const missing = required.filter(name => !assets.some(asset =>
             asset.name === name && asset.size > 0 && asset.state === 'uploaded'));
           if (missing.length) {
             throw new Error(`Cannot publish ${tag}; required assets are missing, empty or unfinished: ${missing.join(', ')}`);
-          }
-          if (!release.draft) {
-            core.info(`Release ${tag} is already public with all ${required.length} required assets.`);
-            return;
           }
           await github.rest.repos.updateRelease({
             ...context.repo,
